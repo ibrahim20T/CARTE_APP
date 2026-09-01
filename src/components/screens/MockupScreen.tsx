@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile, ScreenType } from '../../types';
 import { generateQrDataUrl } from '../../utils/qrcode';
+import { getPublicProfileUrl } from '../../utils/router';
 import {
   Download,
   Share2,
@@ -35,8 +36,8 @@ export const MockupScreen: React.FC<MockupScreenProps> = ({
   const [selectedColor, setSelectedColor] = useState('#0052cc');
 
   useEffect(() => {
-    // Generate QR code pointing to simulated public profile
-    const profileUrl = window.location.origin + '#profile';
+    // Generate QR code pointing to public profile
+    const profileUrl = getPublicProfileUrl(profile.slug || (currentProfileKey === 'alex' ? 'alex-rivers' : 'john-doe'));
     generateQrDataUrl(profileUrl, {
       color: { dark: selectedColor, light: '#ffffff' },
       width: 240,
@@ -44,7 +45,8 @@ export const MockupScreen: React.FC<MockupScreenProps> = ({
   }, [profile, selectedColor]);
 
   const handleCopyLink = () => {
-    navigator.clipboard.writeText(window.location.href);
+    const profileUrl = getPublicProfileUrl(profile.slug || (currentProfileKey === 'alex' ? 'alex-rivers' : 'john-doe'));
+    navigator.clipboard.writeText(profileUrl);
     setCopied(true);
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
     setTimeout(() => setCopied(false), 2000);

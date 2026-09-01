@@ -1,228 +1,315 @@
-import React, { useState } from 'react';
-import { UserProfile, ScreenType } from '../../types';
-import { downloadVCard } from '../../utils/vcard';
+import React, { useState, useEffect } from 'react';
+import { Card, CardLink, ScreenType, User } from '../../types';
+import { NetworkIcon } from '../NetworkIcon';
+import { resolveLinkUrl, NETWORK_META } from '../../utils/urlHelper';
+import { getEffectiveFormule } from '../../utils/formuleHelper';
+import { getPublicProfileUrl } from '../../utils/router';
+import { getCardBySlugDirect } from '../../services/firestoreService';
 import {
-  UserPlus,
-  ArrowRight,
-  ChevronRight,
-  Instagram,
-  Phone,
-  Linkedin,
-  Twitter,
-  Globe,
   Share2,
   Check,
-  Sparkles,
+  Download,
+  ExternalLink,
   QrCode,
-  ArrowLeft,
-  Building,
-  Mail,
+  Search,
+  Loader2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 interface PublicProfileScreenProps {
-  profile: UserProfile;
-  onNavigate: (screen: ScreenType) => void;
-  onSelectProfile?: (profileKey: 'alex' | 'john') => void;
-  currentProfileKey?: 'alex' | 'john';
+  cards: Card[];
+  links: CardLink[];
+  users?: User[];
+  currentSlug: string;
+  onSelectSlug?: (slug: string) => void;
+  onNavigate?: (screen: ScreenType) => void;
+  isLoggedIn?: boolean;
+  onRecordScan?: (cardId: string) => void;
+  isLoading?: boolean;
 }
 
 export const PublicProfileScreen: React.FC<PublicProfileScreenProps> = ({
-  profile,
-  onNavigate,
-  onSelectProfile,
-  currentProfileKey,
+  cards,
+  links,
+  users = [],
+  currentSlug,
+  onRecordScan,
+  isLoading = false,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
+  const [directCardData, setDirectCardData] = useState<{
+    card: Card | null;
+    links: CardLink[];
+    user: User | null;
+  } | null>(null);
+  const [isDirectSearching, setIsDirectSearching] = useState(false);
 
-  const handleSaveContact = () => {
-    downloadVCard(profile);
-    setDownloaded(true);
-    confetti({
-      particleCount: 70,
-      spread: 80,
-      origin: { y: 0.8 },
-      colors: ['#0052cc', '#003d9b', '#22c55e', '#ffffff'],
-    });
-    setTimeout(() => setDownloaded(false), 3000);
-  };
+  // Primary: Find in reactive cards prop
+  const activeLocalCard = cards.find((c) => c.slug.toLowerCase() === currentSlug.toLowerCase());
 
-  const handleShare = () => {
-    navigator.clipboard.writeText(window.location.href);
+  // Direct Firestore query fallback if not found in prop (e.g. freshly created on another device)
+  useEffect(() => {
+    if (!activeLocalCard && currentSlug) {
+      let isMounted = true;
+      setIsDirectSearching(true);
+      getCardBySlugDirect(currentSlug)
+        .then((result) => {
+          if (isMounted) {
+            setDirectCardData(result);
+            setIsDirectSearching(false);
+          }
+        })
+        .catch(() => {
+          if (isMounted) setIsDirectSearching(false);
+        });
+      return () => {
+        isMounted = false;
+      };
+    } else {
+      setDirectCardData(null);
+      setIsDirectSearching(false);
+    }
+  }, [activeLocalCard, currentSlug]);
+
+  const card = activeLocalCard || directCardData?.card || null;
+  const currentCardLinks = activeLocalCard
+    ? links.filter((l) => l.cardId === activeLocalCard.id)
+    : directCardData?.links || [];
+
+  // Record a scan entry in Firestore every time /u/[slug] is loaded for this card
+  useEffect(() => {
+    if (card && onRecordScan) {
+      onRecordScan(card.id);
+    }
+  }, [card?.id, onRecordScan]);
+
+  // Find owner user to check their formule
+  const cardOwner = card
+    ? users.find((u) => u.id === card.userId) || directCardData?.user || null
+    : null;
+  const ownerFormule = getEffectiveFormule(cardOwner);
+  const isOwnerStarter = ownerFormule === 'starter';
+
+  // Get active links for this card, sorted by order
+  const rawActiveLinks = currentCardLinks
+    .filter((l) => l.active)
+    .sort((a, b) => a.order - b.order);
+
+  // En starter: STRICTEMENT limité à 1 lien actif affiché
+  const activeLinks = isOwnerStarter ? rawActiveLinks.slice(0, 1) : rawActiveLinks;
+
+  const publicUrl = getPublicProfileUrl(currentSlug);
+
+  const handleCopyLink = () => {
+    navigator.clipboard.writeText(publicUrl);
     setCopied(true);
     confetti({ particleCount: 30, spread: 50, origin: { y: 0.8 } });
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Helper icon renderer matching Bento Grid style
-  const getIconForLink = (link: { type: string; label: string }) => {
-    switch (link.type) {
-      case 'instagram':
-        return <Instagram className="w-5 h-5 text-indigo-400" />;
-      case 'tiktok':
-        return (
-          <div className="w-5 h-5 rounded bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-[10px]">
-            Tk
-          </div>
-        );
-      case 'snapchat':
-        return (
-          <div className="w-5 h-5 rounded bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-[10px]">
-            💬
-          </div>
-        );
-      case 'whatsapp':
-      case 'phone':
-        return <Phone className="w-5 h-5 text-emerald-400" />;
-      case 'linkedin':
-        return <Linkedin className="w-5 h-5 text-sky-400" />;
-      case 'twitter':
-        return <Twitter className="w-5 h-5 text-indigo-400" />;
-      case 'website':
-        return <Globe className="w-5 h-5 text-slate-300" />;
-      default:
-        return <Globe className="w-5 h-5 text-indigo-400" />;
+  const handleDownloadVCard = () => {
+    if (!card) return;
+    const vcardLines = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `FN:${card.displayName}`,
+      card.bio ? `NOTE:${card.bio}` : '',
+      `URL:${publicUrl}`,
+    ];
+
+    // Add phone or email from links if present
+    const phoneLink = currentCardLinks.find(
+      (l) => l.type === 'phone' || l.type === 'whatsapp'
+    );
+    if (phoneLink) {
+      vcardLines.push(`TEL;TYPE=CELL:${phoneLink.value}`);
     }
+
+    const emailLink = currentCardLinks.find((l) => l.type === 'email');
+    if (emailLink) {
+      vcardLines.push(`EMAIL;TYPE=WORK:${emailLink.value}`);
+    }
+
+    vcardLines.push('END:VCARD');
+
+    const blob = new Blob([vcardLines.filter(Boolean).join('\r\n')], {
+      type: 'text/vcard;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${card.slug}-contact.vcf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
-  // Filter active links
-  const activeLinks = profile.links.filter((l) => l.active);
-
   return (
-    <div className="min-h-screen bg-[#050505] text-slate-100 py-6 px-4 flex flex-col items-center justify-center">
-      {/* Top Floating Helper Bar */}
-      <div className="w-full max-w-sm mb-4 flex items-center justify-between">
-        <button
-          onClick={() => onNavigate('dashboard')}
-          className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-[#111111] px-3.5 py-2 rounded-xl border border-slate-800 shadow-md transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Dashboard</span>
-        </button>
-
-        <div className="flex items-center gap-2">
-          {onSelectProfile && (
-            <button
-              onClick={() => onSelectProfile(currentProfileKey === 'alex' ? 'john' : 'alex')}
-              className="text-xs font-semibold text-indigo-300 bg-indigo-500/10 px-3 py-2 rounded-xl border border-indigo-500/20 hover:bg-indigo-500/20 transition-colors"
-            >
-              {currentProfileKey === 'alex' ? '👤 John Doe' : '👤 Alex Rivers'}
-            </button>
-          )}
-
-          <button
-            onClick={handleShare}
-            className="p-2 text-slate-300 hover:text-white bg-[#111111] rounded-xl border border-slate-800 shadow-md transition-colors"
-            title="Copier le lien public"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Profile Bento Card */}
-      <div className="w-full max-w-sm bg-[#111111] rounded-[2.5rem] p-6 sm:p-8 shadow-2xl border border-slate-800 flex flex-col items-center space-y-6 relative overflow-hidden animate-in fade-in duration-300">
-        {/* Subtle background glow */}
-        <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-48 h-48 bg-indigo-600/15 rounded-full blur-2xl pointer-events-none" />
-
-        {/* Circular Avatar with soft border & shadow */}
-        <div className="relative">
-          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-4 border-[#161618] shadow-2xl ring-2 ring-indigo-500/40 bg-slate-800">
-            <img
-              src={profile.avatarUrl}
-              alt={profile.firstName}
-              className="w-full h-full object-cover"
-            />
+    <div className="min-h-screen w-full bg-[#050505] text-slate-100 flex flex-col items-center justify-between px-4 py-8 sm:py-12">
+      {/* Main Public Profile Content - Mobile Priority, Centered & Purely Standalone */}
+      <main className="w-full max-w-md mx-auto my-auto flex flex-col items-center justify-center space-y-6">
+        {isLoading || isDirectSearching ? (
+          /* Loading State */
+          <div className="w-full bg-[#111111] border border-slate-800 rounded-[2rem] p-12 text-center space-y-4 shadow-2xl flex flex-col items-center justify-center">
+            <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+            <p className="text-xs text-slate-400">Chargement de la carte VORTEX...</p>
           </div>
-          <div className="absolute bottom-1 right-1 w-5 h-5 bg-emerald-500 rounded-full border-2 border-[#111111]" title="En ligne" />
-        </div>
-
-        {/* Profile Name & Title */}
-        <div className="text-center space-y-1 w-full">
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-            {profile.firstName} {profile.lastName}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 font-medium leading-tight">
-            {profile.role}
-          </p>
-          {profile.company && (
-            <p className="text-xs text-indigo-400 font-semibold mt-0.5">{profile.company}</p>
-          )}
-          {profile.bio && (
-            <p className="text-[11px] text-slate-400 pt-1 max-w-xs mx-auto leading-relaxed">
-              {profile.bio}
+        ) : !card ? (
+          /* Profile Not Found State */
+          <div className="w-full bg-[#111111] border border-slate-800 rounded-[2rem] p-8 text-center space-y-4 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <Search className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold text-white">Profil introuvable</h2>
+            <p className="text-xs text-slate-400">
+              Aucune carte de visite n'est associée à l'adresse{' '}
+              <span className="font-mono text-indigo-300">/u/{currentSlug}</span>.
             </p>
-          )}
-        </div>
-
-        {/* Dynamic Links List (Bento items) */}
-        <div className="w-full space-y-2.5">
-          {activeLinks.length > 0 ? (
-            activeLinks.map((link) => (
-              <a
-                key={link.id}
-                href={link.url}
-                target="_blank"
-                rel="noreferrer"
-                id={`public-link-${link.id}`}
-                className="w-full flex items-center justify-between p-3.5 bg-[#18181b] hover:bg-slate-800/90 border border-slate-800 hover:border-indigo-500/50 rounded-2xl transition-all shadow-xs group cursor-pointer"
-              >
-                <div className="flex items-center space-x-3 min-w-0 pr-2">
-                  <div className="w-9 h-9 rounded-xl bg-[#222226] flex items-center justify-center shrink-0 group-hover:bg-indigo-500/20 border border-slate-800 transition-colors">
-                    {getIconForLink(link)}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white truncate">{link.value}</p>
-                    <p className="text-[10px] text-slate-400 font-medium">{link.label}</p>
-                  </div>
-                </div>
-
-                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all shrink-0" />
-              </a>
-            ))
-          ) : (
-            <p className="text-center text-xs text-slate-500 py-4">Aucun lien activé pour le moment.</p>
-          )}
-
-          {/* Quick Direct Actions: Email & Call */}
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <a
-              href={`mailto:${profile.email}`}
-              className="p-2.5 bg-[#18181b] hover:bg-slate-800 border border-slate-800 rounded-xl text-center text-xs font-semibold text-slate-300 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <Mail className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="truncate">Email</span>
-            </a>
-            <a
-              href={`tel:${profile.phone}`}
-              className="p-2.5 bg-[#18181b] hover:bg-slate-800 border border-slate-800 rounded-xl text-center text-xs font-semibold text-slate-300 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <Phone className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Appeler</span>
-            </a>
           </div>
-        </div>
+        ) : (
+          /* Real Public Card Profile */
+          <div className="w-full space-y-6 animate-in fade-in duration-300">
+            {/* Header Section: Logo / Avatar & Display Name */}
+            <div className="flex flex-col items-center text-center space-y-3">
+              {/* Avatar / Logo */}
+              <div className="relative group">
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-4 border-slate-800 shadow-2xl bg-slate-900 ring-2 ring-indigo-500/30 p-0.5">
+                  {card.logoUrl ? (
+                    <img
+                      src={card.logoUrl}
+                      alt={card.displayName}
+                      className="w-full h-full object-cover rounded-full"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-indigo-600 to-violet-700 text-white text-2xl font-bold rounded-full">
+                      {card.displayName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                {/* Formule Badge */}
+                <div className="absolute -bottom-1 -right-1 px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-indigo-400 shadow-md">
+                  {ownerFormule.toUpperCase()}
+                </div>
+              </div>
 
-        {/* PRIMARY CTA: SAVE CONTACT (vCard download) */}
-        <div className="w-full pt-2">
-          <button
-            onClick={handleSaveContact}
-            id="save-contact-vcard-btn"
-            className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm rounded-2xl shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 transition-all active:scale-[0.98] flex items-center justify-center gap-2 border border-indigo-500"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>{downloaded ? 'Contact Enregistré (.vcf) !' : 'Enregistrer le Contact'}</span>
-          </button>
-        </div>
+              {/* Display Name & Verification */}
+              <div className="space-y-1">
+                <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center justify-center gap-1.5">
+                  <span>{card.displayName}</span>
+                  <div className="w-4 h-4 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
+                    <Check className="w-2.5 h-2.5" />
+                  </div>
+                </h1>
+                <p className="text-xs font-mono text-indigo-400">@{card.slug}</p>
+              </div>
 
-        {/* Footer Brand watermark */}
-        <div className="pt-2 text-center">
-          <span className="text-[10px] text-slate-500 flex items-center justify-center gap-1">
-            <QrCode className="w-3 h-3 text-indigo-400" /> Propulsé par Nexus Connect Bento
-          </span>
-        </div>
-      </div>
+              {/* Bio description */}
+              {card.bio && (
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-xs font-medium px-2">
+                  {card.bio}
+                </p>
+              )}
+            </div>
+
+            {/* Quick Action Bar (Save Contact, Share) */}
+            <div className="grid grid-cols-2 gap-2.5 pt-2">
+              <button
+                onClick={handleDownloadVCard}
+                className="w-full py-2.5 px-3 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-indigo-900/30 flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+              >
+                <Download className="w-4 h-4" />
+                <span>Enregistrer Contact</span>
+              </button>
+
+              <button
+                onClick={handleCopyLink}
+                className="w-full py-2.5 px-3 bg-[#18181b] hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-semibold rounded-xl border border-slate-700/80 flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span className="text-emerald-400 font-bold">Copié !</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="w-4 h-4 text-slate-400" />
+                    <span>Partager le lien</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Interactive Links List */}
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                  Liens & Réseaux ({activeLinks.length})
+                </span>
+                {isOwnerStarter && (
+                  <span className="text-[10px] text-amber-400/90 font-medium">
+                    1 lien public (Starter)
+                  </span>
+                )}
+              </div>
+
+              {activeLinks.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-[#111111] border border-slate-800/80 text-center text-xs text-slate-500">
+                  Aucun lien public actif pour le moment.
+                </div>
+              ) : (
+                activeLinks.map((link) => {
+                  const meta = NETWORK_META[link.type] || NETWORK_META.custom;
+                  const finalUrl = resolveLinkUrl(link);
+
+                  return (
+                    <a
+                      key={link.id}
+                      href={finalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group relative flex items-center justify-between p-3.5 rounded-2xl bg-[#111111] hover:bg-[#18181b] border border-slate-800 hover:border-slate-700 text-white transition-all shadow-md active:scale-[0.99]"
+                    >
+                      <div className="flex items-center space-x-3.5 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-inner flex-shrink-0 transition-transform group-hover:scale-105"
+                          style={{ backgroundColor: meta.color }}
+                        >
+                          <NetworkIcon type={link.type} className="w-5 h-5" />
+                        </div>
+                        <div className="text-left truncate">
+                          <h4 className="text-xs sm:text-sm font-bold text-slate-100 group-hover:text-white truncate">
+                            {link.label}
+                          </h4>
+                          <p className="text-[11px] text-slate-400 font-mono truncate">
+                            {link.value}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="w-8 h-8 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-400 group-hover:text-white group-hover:border-slate-700 flex-shrink-0 ml-2">
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </div>
+                    </a>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer QR Card Branding */}
+            <div className="pt-6 border-t border-slate-800/60 text-center space-y-2">
+              <div className="flex items-center justify-center space-x-1.5 text-slate-400 text-xs">
+                <QrCode className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="font-semibold text-slate-300">Carte VORTEX QR Officielle</span>
+              </div>
+              <p className="text-[10px] text-slate-600">
+                Propulsé par VORTEX Connect Cloud • Partage de contact sans contact
+              </p>
+            </div>
+          </div>
+        )}
+      </main>
     </div>
   );
 };
+

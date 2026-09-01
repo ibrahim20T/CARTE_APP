@@ -1,20 +1,76 @@
+export type UserRole = 'client' | 'admin';
+
+export type FormuleType = 'starter' | 'pro' | 'business' | 'enterprise';
+export type PlanType = FormuleType | 'STARTER' | 'PRO' | 'BUSINESS' | 'ENTERPRISE';
+
+export interface User {
+  id: string;
+  email: string;
+  password?: string;
+  role: UserRole;
+  name?: string;
+  formule?: FormuleType; // Formule tarifaire: 'starter' | 'pro' | 'business'
+  plan?: PlanType; // Alias pour compatibilité
+  createdAt?: string; // Date de création ISO
+  company?: string;
+  status?: 'active' | 'inactive';
+  avatarUrl?: string;
+}
+
+export interface Card {
+  id: string;
+  userId: string;
+  slug: string; // unique slug used in /u/[slug]
+  displayName: string; // nom affiché
+  logoUrl?: string; // logo ou photo (optionnel)
+  bio?: string;
+  themeColor?: string;
+}
+
+export interface Scan {
+  id: string;
+  card_id: string; // card identifier
+  date: string; // ISO format date string
+}
+
+export type NetworkType =
+  | 'instagram'
+  | 'tiktok'
+  | 'snapchat'
+  | 'whatsapp'
+  | 'website'
+  | 'phone'
+  | 'email'
+  | 'linkedin'
+  | 'twitter'
+  | 'custom';
+
+export interface CardLink {
+  id: string;
+  cardId: string;
+  type: NetworkType;
+  label: string;
+  value: string; // pseudo, numéro ou URL
+  order: number; // ordre d'affichage
+  active: boolean; // oui / non
+}
+
 export type ScreenType =
-  | 'mockup'
-  | 'landing'
-  | 'pricing'
   | 'auth'
   | 'dashboard'
   | 'public_profile'
+  | 'mockup'
+  | 'landing'
+  | 'pricing'
   | 'admin'
   | 'scanner';
 
-export type PlanType = 'starter' | 'pro' | 'business';
-
+// Legacy / Helper Types for mock compatibility
 export interface SocialLink {
   id: string;
-  type: 'linkedin' | 'twitter' | 'instagram' | 'tiktok' | 'snapchat' | 'whatsapp' | 'website' | 'email' | 'phone' | 'github' | 'custom';
+  type: NetworkType;
   label: string;
-  url: string;
+  url?: string;
   value: string;
   active: boolean;
   color?: string;

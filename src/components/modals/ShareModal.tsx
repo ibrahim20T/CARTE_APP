@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../../types';
 import { generateQrDataUrl } from '../../utils/qrcode';
+import { getPublicProfileUrl } from '../../utils/router';
 import { X, Copy, Check, Download, QrCode, Share2, Mail, Phone } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -14,7 +15,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ profile, isOpen, onClose
   const [qrUrl, setQrUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
-  const publicUrl = window.location.origin + '#profile';
+  const publicUrl = getPublicProfileUrl(profile.slug || 'alex-rivers');
 
   useEffect(() => {
     if (isOpen) {
